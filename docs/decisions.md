@@ -67,3 +67,15 @@ Date: 22 August 2026
 Decision: Move Groq model selection out of source code and into configuration (GROQ_MODEL environment variable). Default to "openai/gpt-oss-20b" when not provided.
 Reason: During 2026 the project experienced two Groq model retirements (llama3-70b-8192 and later llama-3.3-70b-versatile). Because Groq retires and replaces models periodically, hardcoding a model in source caused production outages and repeated code changes. Making the model configurable means future deprecations can be handled by updating environment settings (Render dashboard) instead of code changes and redeploys.
 Notes: The project chose openai/gpt-oss-20b as the default because it offers a balance between cost/free-tier limits and capability for concise weather summaries; openai/gpt-oss-120b is a larger reasoning model but has different cost/rate characteristics and may be overkill for short weather responses. Operators should be aware that different model families may vary in response style and should test the model they choose. The backend also adds a global exception handler and a health endpoint to make model failures visible in logs and to prevent misleading CORS errors surfacing to the frontend.
+
+## Decision 12 - Reliability and correctness update
+Date: 24 December 2026
+Decision: Cache outside requests, add MET Norway as a backup for live weather, and calculate climate changes from trend lines.
+Reason: The live weather endpoints returned errors in production while the same code worked elsewhere, which points to Open-Meteo limiting the shared Render address. Caching lowers the number of requests, and MET Norway is free and needs no key. This adds to Decision 3, Open-Meteo is still the main source.
+Notes: The AI used to receive one temperature difference and was asked for winter and summer numbers, so it made them up. The backend now measures them and rejects explanations with other numbers. The best month to visit used to be the hottest month, and now depends on temperature and rain. The keyword matching in the chat was removed, in line with Decision 8. The ElevenLabs key was removed from the source because the app uses the Web Speech API (Decision 10).
+
+## Decision 13 - Instant first screen and new interface
+Date: 24 December 2026
+Decision: Load the weather directly from Open-Meteo in the browser, detect the location in the background, and redesign the interface.
+Reason: The first screen waited for the location and then for the sleeping Render server, which could take about a minute. Each visitor also uses their own Open-Meteo limit now, instead of sharing the server's.
+Notes: The backend is the backup for weather and still handles the chat, alerts, comparison, travel and climate. On computers the whole page fits the window without scrolling, and results from the chat take the place of the weather cards until they are closed. All colours are defined once in index.css, and the two themes only change those values.

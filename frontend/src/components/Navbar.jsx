@@ -1,30 +1,26 @@
-function Navbar({ darkMode, setDarkMode, locationStatus }) {
+import { LocateFixed, Moon, Sun } from 'lucide-react'
+import SearchBox from './SearchBox'
+
+const iconButton = 'grid size-10 shrink-0 place-items-center rounded-full border border-line bg-card hover:bg-soft'
+
+function Navbar({ theme, onToggleTheme, onPick, onLocate, locating }) {
+  const themeLabel = theme === 'dark' ? 'Use light mode' : 'Use dark mode'
+  const locateLabel = locating ? 'Finding your location' : 'Use my location'
   return (
-    <nav className={`flex items-center justify-between px-5 py-3 border-b flex-shrink-0 ${darkMode ? 'bg-gray-900 border-gray-800' : 'bg-white border-gray-200'}`}>
-      <div className="flex items-center gap-2">
-        <span className={`text-xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-          Väder<span className="text-blue-400">AI</span>
-        </span>
-        <span className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-          Weather Intelligence
-        </span>
+    <header className="flex flex-wrap items-center gap-x-2 gap-y-2 pt-3 sm:flex-nowrap">
+      <span className="mr-auto text-xl font-extrabold tracking-tight sm:mr-6">
+        Väder<span className="text-accent">AI</span>
+      </span>
+      <div className="order-last w-full sm:order-none sm:mr-auto sm:max-w-md">
+        <SearchBox onPick={onPick} />
       </div>
-
-      <div className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-        {locationStatus}
-      </div>
-
-      <button
-        onClick={() => setDarkMode(!darkMode)}
-        className={`text-sm px-3 py-1.5 rounded-full border transition-all
-          ${darkMode
-            ? 'border-gray-700 text-gray-400 hover:border-blue-400 hover:text-blue-400'
-            : 'border-gray-300 text-gray-500 hover:border-blue-500 hover:text-blue-500'
-          }`}
-      >
-        {darkMode ? '☀️ Light' : '🌙 Dark'}
+      <button onClick={onLocate} disabled={locating} aria-label={locateLabel} title={locateLabel} className={iconButton}>
+        <LocateFixed size={18} className={locating ? 'animate-pulse text-accent' : ''} />
       </button>
-    </nav>
+      <button onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel} className={iconButton}>
+        {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+    </header>
   )
 }
 

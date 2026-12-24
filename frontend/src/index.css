@@ -1,21 +1,91 @@
 @import "tailwindcss";
+@import "@fontsource-variable/manrope";
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+/* "fit:" styles apply when the window is large enough to show everything at once.
+   Phones and very low windows scroll instead, so nothing becomes too small to read. */
+@custom-variant fit (@media (min-width: 1024px) and (min-height: 560px));
+
+/* Every colour in the app is named here. Dark mode only changes these values. */
+:root {
+  color-scheme: light;
+  --page: #eef2f7;
+  --card: #ffffff;
+  --soft: #f1f5f9;
+  --line: #dde4ed;
+  --ink: #0f1b2d;
+  --muted: #516075;
+  --accent: #1d5fd1;
+  --warm: #b4430f;
+  --good: #11704a;
 }
 
-body {
-  font-family: 'Inter', 'Segoe UI', sans-serif;
-  background-color: #0f1117;
-  color: #ffffff;
-  height: 100vh;
-  overflow: hidden;
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0a101b;
+  --card: #121a28;
+  --soft: #1b2536;
+  --line: #263246;
+  --ink: #edf2f9;
+  --muted: #9dabc0;
+  --accent: #7db0ff;
+  --warm: #ff9d6b;
+  --good: #5fd6a0;
 }
 
-#root {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
+/* Makes classes such as bg-card and text-muted from the colours above. */
+@theme inline {
+  --font-sans: "Manrope Variable", "Segoe UI", sans-serif;
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-warm: var(--warm);
+  --color-good: var(--good);
+}
+
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--ink);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 1.25rem;
+  }
+
+  /* The sky behind the current weather. All are dark enough for white text. */
+  .sky { background: linear-gradient(155deg, #0f4f96, #2672b3); }
+  .sky-partly { background: linear-gradient(155deg, #1f4e80, #4a7299); }
+  .sky-cloudy { background: linear-gradient(155deg, #3a4a5f, #5c6f85); }
+  .sky-fog { background: linear-gradient(155deg, #48535f, #667380); }
+  .sky-drizzle, .sky-rain, .sky-sleet { background: linear-gradient(155deg, #22344c, #43617f); }
+  .sky-snow { background: linear-gradient(155deg, #3a5a7c, #557492); }
+  .sky-storm { background: linear-gradient(155deg, #211d3b, #4a4275); }
+  .sky-night { background: linear-gradient(155deg, #0a1230, #2b3b78); }
+  .sky-night-dull { background: linear-gradient(155deg, #141b29, #35425a); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

@@ -1,155 +1,201 @@
-import API_URL from './config'
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
+import { CircleAlert, X } from 'lucide-react'
+import API_URL from './config'
+import { findPlace, loadAlerts, loadWeather, nameLocation } from './weatherApi'
 import Navbar from './components/Navbar'
 import WeatherCard from './components/WeatherCard'
 import ForecastChart from './components/ForecastChart'
+import DetailsGrid from './components/DetailsGrid'
 import AlertBanner from './components/AlertBanner'
 import CompareCard from './components/CompareCard'
 import TravelCard from './components/TravelCard'
 import ClimateChart from './components/ClimateChart'
 import ChatBox from './components/ChatBox'
 
+const DEFAULT_PLACE = { city: 'Sundsvall', region: '', country: 'Sweden', lat: 62.39, lon: 17.31 }
+const PLACE_KEY = 'vaderai.place'
+const THEME_KEY = 'vaderai.theme'
+const CARDS = { compare: CompareCard, travel: TravelCard, climate: ClimateChart }
+
+// Storage can be blocked by the browser. The app then simply forgets between visits.
+const readStorage = (key) => {
+  try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
+}
+const writeStorage = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* not important */ }
+}
+
+// Our server explains most problems itself, in "detail".
+const errorText = (error) => {
+  const detail = error.response?.data?.detail
+  return typeof detail === 'string' ? detail : 'Could not load the data. Check your connection and try again.'
+}
+
 function App() {
-  const [darkMode, setDarkMode] = useState(true)
+  const [theme, setTheme] = useState(() =>
+    readStorage(THEME_KEY) || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
   const [weather, setWeather] = useState(null)
-  const [forecast, setForecast] = useState([])
   const [alerts, setAlerts] = useState([])
-  const [compareData, setCompareData] = useState(null)
-  const [travelData, setTravelData] = useState(null)
-  const [climateData, setClimateData] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [locationStatus, setLocationStatus] = useState('Detecting your location...')
+  const [locating, setLocating] = useState(false)
+  const [card, setCard] = useState(null) // { type: 'compare' | 'travel' | 'climate', data }
+  const [cardLoading, setCardLoading] = useState(false)
+  const [error, setError] = useState('')
 
-  useEffect(() => { detectLocation() }, [])
+  // Each request gets a number. An answer is ignored if a newer request has started.
+  const weatherRequest = useRef(0)
+  const cardRequest = useRef(0)
+  const topRef = useRef(null)
 
-  // Update browser tab title when weather changes
   useEffect(() => {
-    if (weather?.city) {
-      document.title = `${weather.city} - VäderAI`
-    } else {
-      document.title = "VäderAI - Weather Intelligence"
-    }
+    document.documentElement.dataset.theme = theme
+    writeStorage(THEME_KEY, theme)
+  }, [theme])
+
+  useEffect(() => {
+    document.title = weather ? `${weather.place.city} - VäderAI` : 'VäderAI - Weather Intelligence'
   }, [weather])
 
-  const detectLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const { latitude, longitude } = position.coords
-          try {
-            const response = await axios.get(`${API_URL}/location?lat=${latitude}&lon=${longitude}`)
-            const city = response.data.city
-            setLocationStatus(`📍 ${city}`)
-            fetchWeather(city)
-          } catch {
-            setLocationStatus('📍 Sundsvall')
-            fetchWeather('Sundsvall')
-          }
-        },
-        () => { setLocationStatus('📍 Sundsvall'); fetchWeather('Sundsvall') }
-      )
-    } else {
-      setLocationStatus('📍 Sundsvall')
-      fetchWeather('Sundsvall')
+  // getPlace may be a place, or a function that looks one up.
+  const showWeather = useCallback(async (getPlace) => {
+    const id = ++weatherRequest.current
+    const isCurrent = () => id === weatherRequest.current
+    setLoading(true)
+    setError('')
+    try {
+      const place = typeof getPlace === 'function' ? await getPlace() : getPlace
+      const result = await loadWeather(place)
+      if (!isCurrent()) return
+      setWeather(result)
+      setAlerts([])
+      // Alerts come from our server and may be slow, so nothing waits for them.
+      loadAlerts(place).then((list) => { if (isCurrent()) setAlerts(list) }).catch(() => {})
+    } catch (err) {
+      if (isCurrent()) setError(err.notFound || errorText(err))
+    } finally {
+      if (isCurrent()) setLoading(false)
+    }
+  }, [])
+
+  const showCity = (name) => showWeather(async () => {
+    const place = await findPlace(name)
+    if (!place) throw { notFound: `Could not find a place called "${name}".` }
+    return place
+  })
+
+  // Runs in the background. The weather on screen stays until the location is known.
+  const locate = useCallback((askedByUser) => {
+    const startedAt = weatherRequest.current
+    if (!navigator.geolocation) {
+      if (askedByUser) setError('This browser cannot share your location. Search for your city instead.')
+      return
+    }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords }) => {
+        // Two decimals is about 1 km: enough for weather, and better for privacy.
+        const lat = Number(coords.latitude.toFixed(2))
+        const lon = Number(coords.longitude.toFixed(2))
+        const place = await nameLocation(lat, lon)
+        writeStorage(PLACE_KEY, place)
+        setLocating(false)
+        // Do not replace a city the user picked in the meantime.
+        if (askedByUser || startedAt === weatherRequest.current) showWeather(place)
+      },
+      () => {
+        setLocating(false)
+        if (askedByUser) setError('Could not get your location. Allow location access, or search for your city.')
+      },
+      // A rough position up to an hour old is fine for weather, and much faster than GPS.
+      { enableHighAccuracy: false, maximumAge: 60 * 60 * 1000, timeout: 10000 },
+    )
+  }, [showWeather])
+
+  // First visit: show weather at once, then switch to the real location when we have it.
+  useEffect(() => {
+    const start = setTimeout(() => {
+      showWeather(readStorage(PLACE_KEY) || DEFAULT_PLACE)
+      locate(false)
+    }, 0)
+    return () => clearTimeout(start)
+  }, [showWeather, locate])
+
+  const showCard = async (type, path, params) => {
+    const id = ++cardRequest.current
+    setCardLoading(true)
+    setError('')
+    // On phones the result is above the chat, so bring it into view.
+    setTimeout(() => topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+    try {
+      const { data } = await axios.get(`${API_URL}${path}`, { params })
+      if (id === cardRequest.current) setCard({ type, data })
+    } catch (err) {
+      if (id === cardRequest.current) setError(errorText(err))
+    } finally {
+      if (id === cardRequest.current) setCardLoading(false)
     }
   }
 
-  const fetchWeather = async (city) => {
-    setLoading(true)
-    setCompareData(null)
-    setTravelData(null)
-    setClimateData(null)
-    try {
-      const [weatherRes, forecastRes, alertsRes] = await Promise.all([
-        axios.get(`${API_URL}/weather/${city}`),
-        axios.get(`${API_URL}/forecast/${city}`),
-        axios.get(`${API_URL}/alerts/${city}`)
-      ])
-      setWeather(weatherRes.data)
-      setForecast(forecastRes.data.forecast)
-      setAlerts(alertsRes.data.alerts)
-    } catch (error) { console.error(error) }
-    finally { setLoading(false) }
+  const closeCard = () => {
+    cardRequest.current++
+    setCard(null)
+    setCardLoading(false)
   }
 
-  const fetchComparison = async (city1, city2) => {
-    try {
-      const response = await axios.get(`${API_URL}/compare?city1=${city1}&city2=${city2}`)
-      setCompareData(response.data)
-      setTravelData(null)
-      setClimateData(null)
-    } catch (error) { console.error(error) }
-  }
-
-  const fetchTravel = async (city) => {
-    try {
-      const response = await axios.get(`${API_URL}/travel/${city}`)
-      setTravelData(response.data)
-      setCompareData(null)
-      setClimateData(null)
-    } catch (error) { console.error(error) }
-  }
-
-  const fetchClimate = async (city, startYear = 1970) => {
-    try {
-      const response = await axios.get(`${API_URL}/climate/${city}?start_year=${startYear}`)
-      setClimateData(response.data)
-      setCompareData(null)
-      setTravelData(null)
-    } catch (error) { console.error(error) }
-  }
-
-  const hasDynamicCard = compareData || travelData || climateData
+  const CardContent = card && CARDS[card.type]
 
   return (
-    <div className={`flex flex-col h-screen overflow-hidden ${darkMode ? 'bg-gray-950' : 'bg-gray-100'}`}>
+    <div className="mx-auto flex max-w-[1600px] flex-col gap-3 px-4 pb-2 fit:h-dvh fit:overflow-hidden">
+      <Navbar
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onPick={(place) => { closeCard(); showWeather(place) }}
+        onLocate={() => { closeCard(); locate(true) }}
+        locating={locating}
+      />
 
-      <Navbar darkMode={darkMode} setDarkMode={setDarkMode} locationStatus={locationStatus} />
-
-      {alerts.length > 0 && (
-        <div className="px-3 pt-2 flex-shrink-0">
-          <AlertBanner darkMode={darkMode} alerts={alerts} />
+      {/* Floats above the page, so it does not push anything down */}
+      {error && (
+        <div role="alert" className="card fixed inset-x-4 top-4 z-30 mx-auto flex max-w-lg items-center gap-3 py-2 pl-4 pr-2 text-sm shadow-xl">
+          <CircleAlert size={18} className="shrink-0 text-warm" aria-hidden="true" />
+          <span className="flex-1">{error}</span>
+          <button onClick={() => setError('')} aria-label="Close message" className="rounded-full p-2 hover:bg-soft"><X size={16} /></button>
         </div>
       )}
 
-      <div className="flex flex-1 gap-3 p-3 overflow-hidden min-h-0">
-
-        {/* LEFT COLUMN */}
-        <div className="flex flex-col gap-3 flex-shrink-0 min-h-0" style={{ width: '420px' }}>
-          <div className="flex-shrink-0">
-            <WeatherCard darkMode={darkMode} weather={weather} loading={loading} />
-          </div>
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <ChatBox
-              darkMode={darkMode}
-              onWeatherUpdate={fetchWeather}
-              onCompare={fetchComparison}
-              onTravel={fetchTravel}
-              onClimate={fetchClimate}
-            />
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN */}
-        <div className="flex flex-col gap-3 flex-1 min-h-0 overflow-hidden">
-
-          {/* Forecast — always fixed height */}
-          <div className="flex-shrink-0" style={{ height: '260px' }}>
-            <ForecastChart darkMode={darkMode} forecast={forecast} />
-          </div>
-
-          {/* Dynamic cards */}
-          {hasDynamicCard && (
-            <div className="flex-1 min-h-0 overflow-y-auto">
-              {compareData && <CompareCard darkMode={darkMode} compareData={compareData} />}
-              {travelData && <TravelCard darkMode={darkMode} travelData={travelData} />}
-              {climateData && <ClimateChart darkMode={darkMode} climateData={climateData} />}
-            </div>
+      <main className="flex flex-col gap-3 fit:grid fit:min-h-0 fit:flex-1 fit:grid-cols-[minmax(0,1fr)_320px] xl:fit:grid-cols-[minmax(0,1fr)_360px]">
+        <div ref={topRef} className="flex min-w-0 scroll-mt-3 flex-col gap-3 fit:min-h-0">
+          {card || cardLoading ? (
+            // A result from the chat takes the place of the weather until it is closed.
+            <section className="card flex flex-1 flex-col p-4 fit:min-h-0 fit:overflow-y-auto">
+              {cardLoading
+                ? <p role="status" className="m-auto animate-pulse py-10 text-sm text-muted">Collecting the data...</p>
+                : <CardContent data={card.data} onClose={closeCard} />}
+            </section>
+          ) : (
+            <>
+              <AlertBanner alerts={alerts} />
+              <WeatherCard weather={weather} loading={loading} />
+              {weather && <DetailsGrid now={weather.now} />}
+              {weather && <ForecastChart days={weather.days} />}
+            </>
           )}
-
         </div>
-      </div>
+
+        <div className="h-[460px] fit:h-auto fit:min-h-0">
+          <ChatBox
+            onWeather={(city) => { closeCard(); showCity(city) }}
+            onCompare={(city1, city2) => showCard('compare', '/compare', { city1, city2 })}
+            onTravel={(city) => showCard('travel', `/travel/${encodeURIComponent(city)}`)}
+            onClimate={(city, year) => showCard('climate', `/climate/${encodeURIComponent(city)}`, { start_year: year })}
+          />
+        </div>
+      </main>
+
+      <footer className="text-[11px] text-muted">
+        Weather data: Open-Meteo and MET Norway (CC BY 4.0). Place names: © OpenStreetMap contributors.
+      </footer>
     </div>
   )
 }

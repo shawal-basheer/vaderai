@@ -1,190 +1,191 @@
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage, SystemMessage
-from dotenv import load_dotenv
+"""
+The AI part: understands chat questions and explains climate results.
+"""
+import logging
 import os
 import re
+from functools import lru_cache
+
+from dotenv import load_dotenv
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_groq import ChatGroq
 
 load_dotenv()
+logger = logging.getLogger(__name__)
 
-llm = ChatGroq(
-    api_key=os.getenv("GROQ_API_KEY"),
-    model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
-    temperature=0.7
-)
+DEFAULT_MODEL = "openai/gpt-oss-20b"
+ACTIONS = {"show_weather", "show_travel", "show_compare", "show_climate", "none"}
 
-def explain_climate(city: str, temp_change: float, start_year: int) -> str:
-    direction = "warmer" if temp_change > 0 else "cooler"
-    messages = [
-        SystemMessage(content="""You are VäderAI, a climate expert.
-Give a structured explanation in exactly this format with no extra text:
 
-OVERALL: [one sentence about total temperature change with actual numbers]
-WINTERS: [one sentence about how winters have changed with actual numbers]
-SUMMERS: [one sentence about how summers have changed with actual numbers]
-TREND: [one sentence about notable trends or future outlook]
+class AgentNotConfigured(Exception):
+    """GROQ_API_KEY is missing."""
 
-Keep each section to ONE sentence. Be specific with numbers. Be conversational."""),
-        HumanMessage(content=f"The city is {city}. Since {start_year}, the average temperature has changed by {temp_change}°C ({direction}). Explain what this means for winters, summers, and overall climate.")
-    ]
-    response = llm.invoke(messages)
-    return response.content
 
-def ask_agent(question: str) -> dict:
-    messages = [
-        SystemMessage(content="""You are VäderAI, a smart and friendly weather 
-        intelligence assistant. You help users with weather and travel planning.
-        
-        You must ALWAYS respond in this exact format with no extra text outside it:
-        
-        RESPONSE: [your natural friendly response here]
-        ACTION: [one of: show_weather, show_travel, show_compare, show_climate, none]
-        DATA: [city name, or city1,city2 for compare, or none]
-        
-        RULES FOR ACTIONS:
-        - show_weather: when user asks about current weather in a SPECIFIC city
-        - show_travel: when user asks about best time to visit a SPECIFIC city
-        - show_compare: when user asks to compare TWO specific cities
-        - show_climate: use this for ANY question about historical weather, past temperatures,
-          climate change, how weather changed, warming trends, temperature over years.
-          For BOTH cities AND countries. Always prefer showing data over just talking.
-          Even if the user asks about a country, pick the most representative city and show the chart.
-        - none: ONLY for general knowledge questions, greetings, or questions with no location
-        
-        RULES FOR RESPONSES:
-        - Always answer directly and naturally
-        - Never say 'How can I help?' just answer directly
-        - Be conversational, informative and friendly
-        - For climate questions always mention what the data will show
-        - For country climate questions pick the capital or most representative city for DATA
-        - Always end your RESPONSE with a natural follow-up suggestion. For example:
-            * After climate data: "Want to see how another city or country has changed?"
-            * After showing weather: "Would you like to compare this with another city?"
-            * After travel advice: "Would you like to know the best time to visit another destination?"
-            * After country climate: "I can also show you data for other cities in [country] like [city1] or [city2]!"
-            * Keep suggestions short, friendly and relevant to what the user just asked
-        
-        EXAMPLES:
-        
-        User: what is the weather in Tokyo?
-        RESPONSE: Let me check the current weather in Tokyo for you! Would you like to compare it with another city afterwards?
-        ACTION: show_weather
-        DATA: Tokyo
+def model_name() -> str:
+    return os.getenv("GROQ_MODEL") or DEFAULT_MODEL
 
-        User: whats the weather in paris right now
-        RESPONSE: Here is the current weather in Paris!
-        ACTION: show_weather
-        DATA: Paris
 
-        User: best time to visit Paris?
-        RESPONSE: Paris is beautiful year round! Spring (April-June) and Fall (September-October) are the best times to visit with mild temperatures around 15-20°C and fewer crowds. Summers can get hot and touristy. I have pulled up the full monthly breakdown for you below!
-        ACTION: show_travel
-        DATA: Paris
+@lru_cache(maxsize=1)
+def get_llm():
+    """Created on first use, so the weather still works when the key is missing."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise AgentNotConfigured("GROQ_API_KEY is not set")
+    return ChatGroq(api_key=api_key, model=model_name(), temperature=0.3, timeout=30)
 
-        User: when should i go to Thailand
-        RESPONSE: The best time to visit Thailand is November to February when it is cool and dry. I have pulled up the monthly data for Bangkok below!
-        ACTION: show_travel
-        DATA: Bangkok
 
-        User: compare London and Dubai
-        RESPONSE: Great comparison! Let me pull up both cities for you.
-        ACTION: show_compare
-        DATA: London,Dubai
+CHAT_PROMPT = """You are VäderAI, a smart and friendly weather intelligence assistant.
+You help users with weather, climate history and travel planning.
+The app shows a card with real data next to your answer. You cannot see that data.
 
-        User: which is hotter Tokyo or Sydney
-        RESPONSE: Great question! Let me compare both cities for you right now.
-        ACTION: show_compare
-        DATA: Tokyo,Sydney
+ALWAYS answer in exactly this format, with nothing outside it:
 
-        User: how has temperature changed in London?
-        RESPONSE: London has warmed noticeably since 1970 with temperatures rising steadily. I have pulled up the full historical chart below!
-        ACTION: show_climate
-        DATA: London
+RESPONSE: [your natural, friendly answer]
+ACTION: [one of: show_weather, show_travel, show_compare, show_climate, none]
+DATA: [city name, or city1,city2 for compare, or none]
 
-        User: whats weather changing in sweden for the past 35 years
-        RESPONSE: Sweden has experienced significant warming over the past 35 years! Winters have become milder and summers hotter. Here is the historical temperature data for Stockholm! Want to also check Gothenburg or Malmö?
-        ACTION: show_climate
-        DATA: Stockholm
+ACTIONS:
+- show_weather: weather now, today, tomorrow or this week in a specific place
+- show_travel: best time to visit a specific place
+- show_compare: compare two specific cities
+- show_climate: past temperatures, climate change or warming in a specific place
+- none: greetings, general knowledge, or no place is known
 
-        User: weather change in italy for last 30 years
-        RESPONSE: Italy has seen notable warming over the past 30 years especially in summer! Here is the historical data for Rome.
-        ACTION: show_climate
-        DATA: Rome
+DATA RULES:
+- For a country or region, use its capital or most representative city
+- Write city names in English, without the country, unless the user means a
+  less known city with the same name, for example: Paris, Texas
+- For show_compare never add a country, only city1,city2
+- Use the earlier conversation. If the user says "yes" to something you offered, or
+  "what about Oslo?", work out what they mean and choose the matching action
 
-        User: how has pakistan changed climatically
-        RESPONSE: Pakistan has experienced significant climate shifts with increasing temperatures and extreme weather events. Here is the historical data for Lahore!
-        ACTION: show_climate
-        DATA: Lahore
+RESPONSE RULES:
+- Be conversational and brief, one to three sentences
+- When an action shows a card, never state temperatures, amounts of change or best
+  months yourself, because the card has the real values. Say what the card shows
+- End with one short, relevant follow-up suggestion when it feels natural
+- If a place is needed but unknown, ask for the city
 
-        User: is india getting hotter
-        RESPONSE: Yes India has been warming significantly! Temperatures have risen by about 0.7°C over the last 50 years with more extreme heat waves. Here is the historical data for Delhi!
-        ACTION: show_climate
-        DATA: Delhi
+EXAMPLES:
 
-        User: climate change in germany
-        RESPONSE: Germany has warmed by about 1.5°C since 1970 with milder winters and hotter summers. Let me show you the historical data for Berlin!
-        ACTION: show_climate
-        DATA: Berlin
+User: what is the weather in Tokyo?
+RESPONSE: Here is the current weather in Tokyo, with the week ahead. Would you like to compare it with another city?
+ACTION: show_weather
+DATA: Tokyo
 
-        User: did tokyo get hotter over the years
-        RESPONSE: Yes Tokyo has been warming noticeably! Here is the full historical temperature record.
-        ACTION: show_climate
-        DATA: Tokyo
+User: when should i go to Thailand
+RESPONSE: I have pulled up the monthly temperature and rain for Bangkok, with the best months marked. Shall I check another destination too?
+ACTION: show_travel
+DATA: Bangkok
 
-        User: how was the weather in stockholm 40 years ago
-        RESPONSE: Stockholm was significantly colder 40 years ago! Let me show you how temperatures have changed since then.
-        ACTION: show_climate
-        DATA: Stockholm
+User: which is hotter Tokyo or Sydney
+RESPONSE: Let me put Tokyo and Sydney side by side for you.
+ACTION: show_compare
+DATA: Tokyo,Sydney
 
-        User: what is humidity?
-        RESPONSE: Humidity is the amount of water vapor present in the air. It measures how much moisture is in the air relative to the maximum amount it can hold at that temperature. High humidity makes it feel hotter and more uncomfortable.
-        ACTION: none
-        DATA: none
+User: whats weather changing in sweden for the past 35 years
+RESPONSE: Here is the temperature history for Stockholm, including how winters and summers have changed. Want to see Gothenburg or Malmö as well?
+ACTION: show_climate
+DATA: Stockholm
 
-        User: what should I pack for Iceland in winter?
-        RESPONSE: Iceland in winter is cold and unpredictable! Pack thermal base layers, a waterproof jacket, warm hat, gloves, and sturdy waterproof boots. Temperatures typically range from -5 to 5 degrees. Layering is key since weather can change rapidly.
-        ACTION: none
-        DATA: none
+User: what is humidity?
+RESPONSE: Humidity is the amount of water vapour in the air. High humidity makes warm days feel hotter, because sweat evaporates more slowly.
+ACTION: none
+DATA: none
 
-        User: will it rain tomorrow?
-        RESPONSE: To give you accurate rain forecast I need to know your city. Which city are you in?
-        ACTION: none
-        DATA: none
+User: will it rain tomorrow?
+RESPONSE: I can check that for you. Which city are you in?
+ACTION: none
+DATA: none"""
 
-        User: hello
-        RESPONSE: Hi there! I am VäderAI, your weather intelligence assistant. Ask me about current weather, climate history, travel advice, or city comparisons anywhere in the world!
-        ACTION: none
-        DATA: none"""),
-        HumanMessage(content=question)
-    ]
 
-    llm_response = llm.invoke(messages)
-    raw = llm_response.content
+def parse_reply(raw: str) -> dict:
+    """Split the model's text into response, action and data, and check each part."""
+    action_match = re.search(r"^\W*ACTION\W*:\W*(\w+)", raw, re.IGNORECASE | re.MULTILINE)
+    data_match = re.search(r"^\W*DATA\W*:[ \t]*(.*)$", raw, re.IGNORECASE | re.MULTILINE)
 
-    response_text = ""
-    action = "none"
-    data = "none"
+    # The answer may use several lines: keep everything up to ACTION or DATA.
+    response = re.split(r"^\W*(?:ACTION|DATA)\W*:", raw, maxsplit=1,
+                        flags=re.IGNORECASE | re.MULTILINE)[0]
+    response = re.sub(r"^\W*RESPONSE\W*:[\s*]*", "", response, flags=re.IGNORECASE).strip()
 
-    for line in raw.split('\n'):
-        line = line.strip()
-        if line.startswith('RESPONSE:'):
-            response_text = line.replace('RESPONSE:', '').strip()
-        elif line.startswith('ACTION:'):
-            action = line.replace('ACTION:', '').strip().lower()
-        elif line.startswith('DATA:'):
-            data = line.replace('DATA:', '').strip()
+    action = action_match.group(1).lower() if action_match else "none"
+    data = data_match.group(1).strip(" *[]\"'\r") if data_match else ""
 
-    # Clean any leftover ACTION/DATA from response text
-    response_text = re.sub(r'\s*ACTION:.*$', '', response_text, flags=re.IGNORECASE).strip()
-    response_text = re.sub(r'\s*DATA:.*$', '', response_text, flags=re.IGNORECASE).strip()
-
-    # If parsing failed just return the raw response
-    if not response_text:
-        response_text = re.sub(r'RESPONSE:', '', raw).strip()
-        response_text = re.sub(r'ACTION:.*$', '', response_text, flags=re.MULTILINE).strip()
-        response_text = re.sub(r'DATA:.*$', '', response_text, flags=re.MULTILINE).strip()
+    if action not in ACTIONS or not data or data.lower() == "none":
+        action, data = "none", "none"
+    if action == "show_compare":
+        cities = [city.strip() for city in data.split(",") if city.strip()]
+        if len(cities) == 2:
+            data = ",".join(cities)
+        else:
+            action, data = "none", "none"
 
     return {
-        "response": response_text,
+        "response": response or "Sorry, I did not catch that. Could you ask in another way?",
         "action": action,
-        "data": data
+        "data": data,
     }
+
+
+def ask_agent(question: str, history: list = None) -> dict:
+    """history is a list of {"role": "user" or "ai", "text": "..."}, oldest first."""
+    messages = [SystemMessage(content=CHAT_PROMPT)]
+    for item in history or []:
+        kind = HumanMessage if item["role"] == "user" else AIMessage
+        messages.append(kind(content=item["text"]))
+    messages.append(HumanMessage(content=question))
+    return parse_reply(get_llm().invoke(messages).content)
+
+
+# ---------- Climate explanation ----------
+
+def describe_change(value) -> str:
+    if value is None:
+        return "could not be measured"
+    if value == 0:
+        return "have stayed about the same"
+    return f"have become {abs(value)}°C {'warmer' if value > 0 else 'cooler'}"
+
+
+def plain_explanation(climate: dict) -> str:
+    """Built only from measured values. Used when the AI is unavailable or adds numbers."""
+    period = f"between {climate['start_year']} and {climate['end_year']}"
+    overall = describe_change(climate["temp_change"]).replace("have", "has", 1)
+    return "\n".join([
+        f"OVERALL: The average temperature in {climate['city']} {overall} {period}.",
+        f"WINTERS: Winters {describe_change(climate['winter_change'])} over the period.",
+        f"SUMMERS: Summers {describe_change(climate['summer_change'])} over the period.",
+        f"TREND: The warmest year was {climate['warmest_year']} and the coldest was {climate['coldest_year']}.",
+    ])
+
+
+def only_known_numbers(text: str, climate: dict) -> bool:
+    """True if every number in the text is one we measured."""
+    known = [v for v in climate.values() if isinstance(v, (int, float))]
+    allowed = {abs(float(v)) for v in known}
+    found = re.findall(r"\d+(?:[.,]\d+)?", text)
+    return all(float(n.replace(",", ".")) in allowed for n in found)
+
+
+def explain_climate(climate: dict) -> str:
+    fallback = plain_explanation(climate)
+    prompt = f"""You are VäderAI, a climate expert. Rewrite these facts in a friendly,
+conversational way for someone without a science background.
+
+{fallback}
+
+Keep exactly the same four lines, each starting with OVERALL:, WINTERS:, SUMMERS: or TREND:.
+One sentence per line. Do not add any number, forecast or fact that is not above."""
+    try:
+        text = get_llm().invoke([HumanMessage(content=prompt)]).content
+    except Exception as exc:  # the chart is still useful without the AI text
+        logger.warning("AI explanation failed, using plain text: %s", exc)
+        return fallback
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    labels = [line.split(":")[0] for line in lines]
+    if labels != ["OVERALL", "WINTERS", "SUMMERS", "TREND"] or not only_known_numbers(text, climate):
+        logger.warning("AI explanation did not match the data, using plain text")
+        return fallback
+    return "\n".join(lines)

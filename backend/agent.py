@@ -51,6 +51,13 @@ ACTIONS:
 - show_climate: past temperatures, climate change or warming in a specific place
 - none: greetings, general knowledge, or no place is known
 
+WHAT EACH CARD SHOWS. Never say a card shows anything else:
+- show_weather: current weather and the forecast for the week
+- show_travel: average temperature and rain for each month, with the best months marked.
+  It has nothing about crowds, tourists, prices or events
+- show_compare: current weather in the two cities
+- show_climate: how yearly, winter and summer temperatures have changed
+
 DATA RULES:
 - For a country or region, use its capital or most representative city
 - Write city names in English, without the country, unless the user means a
@@ -99,6 +106,12 @@ ACTION: none
 DATA: none"""
 
 
+# The travel card only has temperature and rain, so an answer that opens it must not promise these.
+NOT_ON_TRAVEL_CARD = re.compile(
+    r"\b(crowd\w*|touris\w*|visitors?|busy|busier|busiest|quiet\w*|prices?|costs?|cheap\w*|"
+    r"events?|festivals?|activit\w*)\b", re.IGNORECASE)
+
+
 def parse_reply(raw: str) -> dict:
     """Split the model's text into response, action and data, and check each part."""
     action_match = re.search(r"^\W*ACTION\W*:\W*(\w+)", raw, re.IGNORECASE | re.MULTILINE)
@@ -120,6 +133,9 @@ def parse_reply(raw: str) -> dict:
             data = ",".join(cities)
         else:
             action, data = "none", "none"
+    if action == "show_travel" and NOT_ON_TRAVEL_CARD.search(response):
+        response = (f"Here is the average temperature and rain for each month in {data}, "
+                    "with the best months marked. It covers weather only, not crowds or prices.")
 
     return {
         "response": response or "Sorry, I did not catch that. Could you ask in another way?",

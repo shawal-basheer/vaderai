@@ -272,6 +272,25 @@ def test_parse_reply(raw, action, data):
     assert agent.parse_reply(raw) == {"response": "Hi", "action": action, "data": data}
 
 
+@pytest.mark.parametrize("claim", [
+    "Here are the weather and crowd levels for Rome.",
+    "I've pulled up the monthly weather and tourist activity for Rome.",
+    "I've pulled up the monthly weather and activity guide for Rome.",
+])
+def test_travel_answers_do_not_promise_crowds(claim):
+    reply = agent.parse_reply(f"RESPONSE: {claim}\nACTION: show_travel\nDATA: Rome")
+    assert reply["response"] == ("Here is the average temperature and rain for each month in Rome, "
+                                 "with the best months marked. It covers weather only, not crowds or prices.")
+    assert (reply["action"], reply["data"]) == ("show_travel", "Rome")
+
+
+def test_correct_travel_and_other_answers_are_not_changed():
+    travel = "Here is the monthly temperature and rain for Rome, with the best months marked."
+    assert agent.parse_reply(f"RESPONSE: {travel}\nACTION: show_travel\nDATA: Rome")["response"] == travel
+    general = "Rome gets the most tourists in summer."
+    assert agent.parse_reply(f"RESPONSE: {general}\nACTION: none\nDATA: none")["response"] == general
+
+
 def test_answers_with_several_lines_are_kept_whole():
     assert agent.parse_reply("RESPONSE: One\n- Two\n- Three\nACTION: none\nDATA: none")["response"] == "One\n- Two\n- Three"
 

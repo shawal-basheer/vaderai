@@ -279,9 +279,16 @@ def test_answers_with_several_lines_are_kept_whole():
 def test_chat_passes_the_earlier_conversation(monkeypatch):
     llm = FakeLLM("RESPONSE: Sure\nACTION: show_climate\nDATA: Oslo")
     monkeypatch.setattr(agent, "get_llm", lambda: llm)
-    reply = client.post("/chat", json={"message": "yes", "history": [{"role": "ai", "text": "Want to see Oslo?"}]})
+    reply = client.post("/chat", json={"message": "yes", "history": [
+        {"role": "user", "text": "weather in Rome"},
+        {"role": "ai", "text": "Want to see Oslo?", "action": "show_weather", "data": "Rome"},
+    ]})
     assert reply.json()["data"] == "Oslo"
-    assert [m.content for m in llm.messages[1:]] == ["Want to see Oslo?", "yes"]
+    assert [m.content for m in llm.messages[1:]] == [
+        "weather in Rome",
+        "RESPONSE: Want to see Oslo?\nACTION: show_weather\nDATA: Rome",
+        "yes",
+    ]
 
 
 def test_chat_errors(monkeypatch):

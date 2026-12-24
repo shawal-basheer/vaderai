@@ -44,7 +44,8 @@ function ChatBox({ onWeather, onCompare, onTravel, onClimate }) {
   // Stop talking if the chat is closed.
   useEffect(() => () => { if (canSpeak) window.speechSynthesis.cancel() }, [])
 
-  const addMessage = (role, text) => setMessages((previous) => [...previous, { role, text }])
+  // extra holds the action and data of an AI answer. They are sent back as history.
+  const addMessage = (role, text, extra) => setMessages((previous) => [...previous, { role, text, ...extra }])
 
   const showResult = (action, data, question) => {
     if (action === 'show_weather') onWeather(data)
@@ -62,7 +63,7 @@ function ChatBox({ onWeather, onCompare, onTravel, onClimate }) {
     setLoading(true)
     try {
       const { data } = await axios.post(`${API_URL}/chat`, { message: question, history })
-      addMessage('ai', data.response)
+      addMessage('ai', data.response, { action: data.action, data: data.data })
       showResult(data.action, data.data, question)
     } catch (error) {
       const detail = error.response?.data?.detail

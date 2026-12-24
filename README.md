@@ -66,7 +66,7 @@ Copy `backend/.env.example` to `backend/.env` and fill in your values before run
 | GET | `/climate/{city}?start_year={year}` | Historical climate data with generated explanation |
 | GET | `/location?lat={lat}&lon={lon}` | Reverse geocode coordinates to a city name |
 
-`/weather`, `/forecast` and `/alerts` also accept `lat` and `lon`, for exact results when the city name is not unique. `/chat` takes `{"message": "...", "history": [{"role": "user", "text": "..."}]}`, where `history` is optional.
+`/weather`, `/forecast` and `/alerts` also accept `lat` and `lon`, for exact results when the city name is not unique. `/chat` takes `{"message": "...", "history": [{"role": "user", "text": "..."}]}`, where `history` is optional. AI messages in the history should also include the `action` and `data` they came with, so follow-up questions keep opening the right card.
 
 Errors have a `detail` text. 404 means the place was not found, 502 and 503 mean an outside service failed.
 

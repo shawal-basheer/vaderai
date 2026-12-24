@@ -129,11 +129,19 @@ def parse_reply(raw: str) -> dict:
 
 
 def ask_agent(question: str, history: list = None) -> dict:
-    """history is a list of {"role": "user" or "ai", "text": "..."}, oldest first."""
+    """
+    history is a list of {"role", "text", "action", "data"}, oldest first.
+    Earlier answers are shown to the model in the full RESPONSE/ACTION/DATA format.
+    It copies the style of its own answers, so with text alone it stops sending actions.
+    """
     messages = [SystemMessage(content=CHAT_PROMPT)]
     for item in history or []:
-        kind = HumanMessage if item["role"] == "user" else AIMessage
-        messages.append(kind(content=item["text"]))
+        if item["role"] == "user":
+            messages.append(HumanMessage(content=item["text"]))
+        else:
+            messages.append(AIMessage(
+                content=f"RESPONSE: {item['text']}\nACTION: {item['action']}\nDATA: {item['data']}"
+            ))
     messages.append(HumanMessage(content=question))
     return parse_reply(get_llm().invoke(messages).content)
 

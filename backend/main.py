@@ -91,6 +91,9 @@ def groq_failed(request: Request, exc: groq.GroqError):
 class ChatMessage(BaseModel):
     role: Literal["user", "ai"]
     text: str = Field(max_length=4000)
+    # Only used for AI messages: the card that was opened with the answer.
+    action: Literal["show_weather", "show_travel", "show_compare", "show_climate", "none"] = "none"
+    data: str = Field(default="none", max_length=200)
 
 
 class ChatRequest(BaseModel):
